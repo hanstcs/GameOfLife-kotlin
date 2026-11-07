@@ -2,6 +2,7 @@ package gol.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.UsageError
+import com.github.ajalt.clikt.parameters.options.convert
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
@@ -16,7 +17,9 @@ import gol.dsl.Patterns
 import gol.dsl.board
 import gol.model.Boundary
 import gol.model.Grid
+import gol.model.Rule
 import gol.rle.Rle
+import java.io.IOException
 
 val PRESETS: Map<String, Pattern> = linkedMapOf(
     "glider" to Patterns.GLIDER,
@@ -38,7 +41,7 @@ class RunCommand(private val runner: (Config) -> Unit = ::launchGame) : CliktCom
     private val preset by option("--preset", help = "Built-in pattern, placed centred").choice(*PRESETS.keys.toTypedArray())
     private val random by option("--random", help = "Random fill density (default 0.25 without a pattern)").double()
     private val seed by option("--seed").long().default(42L)
-    private val rule by option("--rule", help = "Rule such as B3/S23; overrides an RLE header")
+    private val rule by option("--rule", help = "Rule such as B3/S23; overrides an RLE header").convert { Rule.parse(it); it }
     private val wrap by option("--wrap", help = "Torus (default) or dead edges").flag("--no-wrap", default = true)
     private val engine by option("--engine").choice("parallel", "sequential").default("parallel")
     private val tps by option("--tps", help = "Ticks per second, clamped to 1..240").int().default(60)
@@ -47,7 +50,14 @@ class RunCommand(private val runner: (Config) -> Unit = ::launchGame) : CliktCom
 
     override fun run() {
         if (pattern != null && preset != null) throw UsageError("--pattern and --preset are mutually exclusive")
-        runner(Config(width, height, pattern, preset, random, seed, rule, wrap, engine, tps, fps, generations))
+        val cfg = Config(width, height, pattern, preset, random, seed, rule, wrap, engine, tps, fps, generations)
+        try {
+            runner(cfg)
+        } catch (e: IllegalArgumentException) { // bad RLE, pattern that does not fit, oversized board
+            throw UsageError(e.message ?: e.toString())
+        } catch (e: IOException) {
+            throw UsageError("Cannot read pattern file: ${e.message}")
+        }
     }
 
     companion object {

@@ -75,4 +75,25 @@ class RunCommandTest {
         val g = RunCommand.buildGrid(Config(width = 50, height = 50))
         assertTrue(g.population() in 400..900)
     }
+
+    private fun assertCleanError(args: String, contains: String) {
+        val result = RunCommand().test(args)
+        assertNotEquals(0, result.statusCode, "status for: $args")
+        assertTrue(result.output.contains(contains), "output for '$args' was: ${result.output}")
+        assertTrue(!result.output.contains("Exception"), "no exception name in: ${result.output}")
+        assertTrue(!result.output.contains("\tat "), "no stack trace in: ${result.output}")
+    }
+
+    @Test fun badRuleIsACleanError() {
+        assertCleanError("--rule foo --width 10 --height 10", "foo")
+    }
+
+    @Test fun badRleFileIsACleanError() {
+        val file = rleFile("x = 3, y = 1\n99o!\n")
+        assertCleanError("--pattern ${file.path} --width 10 --height 10", "exceeds")
+    }
+
+    @Test fun patternTooBigForDeadBoardIsACleanError() {
+        assertCleanError("--no-wrap --preset gosper-gun --width 2 --height 2", "exceeds")
+    }
 }
