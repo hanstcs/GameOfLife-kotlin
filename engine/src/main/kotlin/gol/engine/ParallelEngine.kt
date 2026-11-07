@@ -10,10 +10,13 @@ import kotlinx.coroutines.launch
  * Splits the board into disjoint row bands and steps each on [dispatcher]. Workers read the shared
  * source buffer and write disjoint row ranges of the destination, so no locking is needed.
  * Boards smaller than [parallelThreshold] cells (or `bands == 1`) take the single-band path.
+ *
+ * Defaults come from measurements in `docs/notes/benchmarks.md`: `bands` is 4 per core (best average at
+ * 2000x2000) and `parallelThreshold` is 512x512, the first measured size where parallel beats sequential.
  */
 class ParallelEngine(
     private val bands: Int = 4 * Runtime.getRuntime().availableProcessors(),
-    private val parallelThreshold: Int = 256 * 256,
+    private val parallelThreshold: Int = 512 * 512,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : Engine {
     init {

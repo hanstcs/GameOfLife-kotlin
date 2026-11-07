@@ -14,4 +14,4 @@ Spec (Claude Docs): [Game of Life Engine — Kotlin Implementation Plan](https:/
 
 ## Notes (`notes/`)
 
-_None yet._
+- [2026-11-07 — Step benchmark matrix](notes/benchmarks.md): Sequential vs Parallel engine across board sizes and band counts, p99 at 2000x2000, and the measured `ParallelEngine` defaults.
