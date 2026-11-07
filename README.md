@@ -1,56 +1,230 @@
 # Game of Life engine (Kotlin)
 
-A high-performance Conway's Game of Life engine with a parallel stepper, a pattern DSL, RLE import/export and a terminal renderer. On an Apple M1 Pro a 2000x2000 board steps in about 0.9 ms with the parallel engine.
+A high-performance Conway's Game of Life engine. It has a parallel stepper, a pattern DSL, RLE import and export, and a terminal renderer. With the parallel engine, a 2000×2000 board steps in about 0.9 ms on an Apple M1 Pro ([measurements](docs/notes/benchmarks.md)).
 
-Modules: `:engine` (pure Kotlin library), `:cli` (the `gol` command), `:benchmark` (JMH).
+| Module | Path | What it is |
+|---|---|---|
+| `:engine` | `engine/` | Pure Kotlin library. Its only dependency is kotlinx-coroutines. It holds the model, the engines, `generations()` streams, the DSL and RLE. |
+| `:cli` | `cli/` | The `gol` command: `gol run` (terminal viewer) and `gol bench` (headless timing). |
+| `:benchmark` | `benchmark/` | JMH benchmarks (kotlinx-benchmark) of the engines. |
 
-## Build and test
+The engine keeps the board as a padded double-buffered byte array. Every fast engine uses one branch-free kernel (`engine/src/main/kotlin/gol/engine/Kernel.kt`). `ParallelEngine` runs that kernel on row bands as coroutines. A deliberately naive `NaiveEngine` is the correctness oracle that the fast engines are tested against. The design rationale is in [ADR 001](docs/adr/001-parallel-engine-and-pattern-dsl.md).
+
+## Prerequisites
+
+- JDK 21 on `PATH`. The Gradle wrapper downloads everything else, so you don't need to install Gradle.
+- A terminal of at least 80×24 for `gol run`. 200×60 or larger is better.
+- macOS or Linux. Windows terminals are untested.
+
+## Quickstart
 
 ```
-./gradlew build
+./gradlew build                      # compile everything and run all tests
+./gradlew :cli:installDist           # install the gol launcher
+cli/build/install/gol/bin/gol run --preset gosper-gun --width 200 --height 60
 ```
 
-Requires JDK 21 (the Gradle wrapper handles the rest).
+Press `q` to quit.
 
-## Run
+## Running
 
-```
-./gradlew :cli:installDist
-cli/build/install/gol/bin/gol run [flags]
-```
+`gol` is installed to `cli/build/install/gol/bin/gol` by `./gradlew :cli:installDist`. Run `gol --help`, `gol run --help` or `gol bench --help` for the built-in help.
+
+### `gol run` flags
 
 | Flag | Meaning | Default |
 |---|---|---|
-| `--width`, `--height` | board size | 2000 |
+| `--width`, `--height` | board size in cells | 2000 |
 | `--pattern FILE` | RLE file, placed centred | none |
-| `--preset NAME` | `glider`, `lwss`, `gosper-gun`, `pulsar`, `r-pentomino`, `acorn`; placed centred | none |
-| `--random D` | random fill density; used at 0.25 when no pattern or preset is given | none |
-| `--seed N` | seed for the random fill | 42 |
-| `--rule R` | rule such as `B3/S23`; overrides an RLE header | `B3/S23` |
-| `--wrap` / `--no-wrap` | torus or dead edges | torus |
-| `--engine` | `parallel` or `sequential` | parallel |
-| `--tps N` | ticks per second, clamped to 1..240 | 60 |
+| `--preset NAME` | built-in pattern, placed centred: `glider`, `lwss`, `gosper-gun`, `pulsar`, `r-pentomino`, `acorn` | none |
+| `--random D` | random fill density, 0.0–1.0 | 0.25 if neither `--pattern` nor `--preset` is given |
+| `--seed N` | seed for the random fill and for reseeding | 42 |
+| `--rule R` | rule such as `B3/S23` or `B36/S23` | the RLE header's rule, else `B3/S23` |
+| `--wrap` / `--no-wrap` | torus (edges wrap) or dead edges | `--wrap` |
+| `--engine` | `parallel` or `sequential` | `parallel` |
+| `--tps N` | target ticks per second, clamped to 1–240 | 60 |
 | `--fps N` | render frame cap | 30 |
-| `--generations N` | quit after N ticks (non-interactive) | run until quit |
+| `--generations N` | quit by itself after N ticks | run until you quit |
 
-`--pattern` and `--preset` are mutually exclusive. `--random` must be in 0.0..1.0. Bad input (an unparsable RLE file, an invalid rule, a pattern that does not fit a `--no-wrap` board) prints `Error: <message>` and exits with status 1.
-
-`gol` targets JDK 21. Its launcher passes `-XX:+UseZGC -XX:+ZGenerational` (with `-XX:+IgnoreUnrecognizedVMOptions`, so JDK 24+ still starts); on JDK 23 and later `-XX:+UseZGC` is generational by default.
+`--pattern` and `--preset` can't be used together. The rule comes from `--rule` if given, then from the RLE file's header, and otherwise defaults to Conway (`B3/S23`). Tick rate and render rate are independent, so a slow terminal never slows the simulation. All of the above are defined in `cli/src/main/kotlin/gol/cli/RunCommand.kt`.
 
 ### Keys
 
 | Key | Action |
 |---|---|
 | Space | pause / resume |
-| `n` | step once (while paused) |
-| `+` / `=`, `-` | faster, slower |
-| arrows or `h` `j` `k` `l` | pan |
-| `z`, `Z` | zoom in, zoom out (half-block, braille, overview) |
-| `c` | centre the viewport |
-| `r` | reseed |
-| `q`, Ctrl+C | quit |
+| `n` | step one generation (while paused) |
+| `+` or `=`, `-` | about 25% faster or slower, within 1–240 ticks/s |
+| arrows, or `h` `j` `k` `l` | pan by an eighth of the screen |
+| `Z` | zoom out: half-block → braille → overview |
+| `z` | zoom in: overview → braille → half-block |
+| `c` | centre the view on the board |
+| `r` | reseed with random cells (new seed each time) |
+| `q`, Ctrl+C | quit and restore the terminal |
 
-## Pattern DSL
+Key bindings are in `cli/src/main/kotlin/gol/cli/KeyBindings.kt`.
+
+### Zoom modes
+
+| Mode | Cells per character | Use |
+|---|---|---|
+| half-block (start) | 1×2, drawn with `▀ ▄ █` | watch patterns evolve cell by cell |
+| braille | 2×4, drawn with braille dots | mid zoom; a 200×60 terminal shows about 400×240 cells |
+| overview | scaled to fit | the whole board on screen; a dot lights if any cell in its block is alive |
+
+The bottom row is the status line: `gen <n> | pop <live cells> | <measured>/<target> ticks/s | <n> fps | <engine> | <zoom>`, plus `| PAUSED` while paused.
+
+### Non-interactive runs
+
+Without a real terminal (an IDE run console, piped stdin, CI or `./gradlew :cli:run`), `gol run` can't read keys. It runs without input for `--generations N` ticks, or 1000 if you don't set it, then exits.
+
+```
+cli/build/install/gol/bin/gol run --preset acorn --width 200 --height 120 --generations 300 </dev/null
+./gradlew :cli:run --args='run --width 40 --height 20 --generations 20'
+```
+
+### `gol bench`
+
+This times N ticks headless on a random board at density 0.25:
+
+```
+cli/build/install/gol/bin/gol bench --size 2000 --ticks 1000 --engine parallel
+```
+
+| Flag | Meaning | Default |
+|---|---|---|
+| `--size N` | board is N×N | 2000 |
+| `--ticks N` | ticks to time (after 20 warm-up ticks) | 1000 |
+| `--engine` | `parallel` or `sequential` | `parallel` |
+
+It prints ticks/s and ms/tick. It's a smoke check; use the JMH benchmarks under [Testing](#testing) for real numbers.
+
+### JVM options
+
+The launcher runs on generational ZGC (`-XX:+UseZGC -XX:+ZGenerational`, set in `cli/build.gradle.kts`). That keeps GC pauses well under 1 ms. It also passes `-XX:+IgnoreUnrecognizedVMOptions`, so newer JDKs that dropped `-XX:+ZGenerational` still start. Add your own options with `JAVA_OPTS` or `GOL_OPTS`, for example `JAVA_OPTS="-Xmx2g" gol run`.
+
+### Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `Error: …` and exit status 1 | Bad input. Typical causes are an RLE parse error (reported as `line:column: …`), an invalid `--rule`, `--random` outside 0–1, or a pattern bigger than a `--no-wrap` board. The message says which. |
+| `Error: … unsupported rule suffix ':T…'` | The RLE comes from Golly with a bounded-grid suffix (`B3/S23:T100,100`). Delete the `:T…` part from the `rule =` line, and use `--width`/`--height` (and `--no-wrap`) for the board instead. |
+| `Error: … invalid rule …` | Only outer-totalistic `B…/S…` rules with digits 0–8 are supported, plus the legacy `23/3` form. Non-totalistic (Hensel) rules such as `B2-a/S12` and Generations rules aren't. |
+| The terminal stays in raw mode or has no cursor after a crash or `kill -9` | Type `reset` (or `stty sane`) and press Enter. A normal quit (`q` or Ctrl+C) restores the terminal. |
+| `UnsupportedClassVersionError` or a toolchain error | You're not on JDK 21. Point `JAVA_HOME` at a JDK 21 install. |
+| Fewer than 60 ticks/s on a large board | Check that you're on `--engine parallel` (the default). Compare with `gol bench --size <n>`. |
+
+## Testing
+
+```
+./gradlew build                     # compile + all tests + checks
+./gradlew test                      # tests only, all modules
+./gradlew :engine:test              # one module (:engine or :cli)
+./gradlew :engine:test --tests 'gol.engine.OracleTest'                          # one class
+./gradlew :engine:test --tests 'gol.rle.RleParserTest.tooWideReportsPosition'   # one test
+./gradlew test --rerun-tasks        # re-run even if nothing changed
+```
+
+Reports are written to `engine/build/reports/tests/test/index.html` and `cli/build/reports/tests/test/index.html`, as HTML. Raw JUnit XML is in `*/build/test-results/test/`. The whole suite runs in well under a minute; `OracleTest` is the slowest at a few seconds.
+
+### What each suite proves
+
+| Test | Path | Proves |
+|---|---|---|
+| `SmokeTest` | `engine/src/test/kotlin/gol/` | JUnit runs at all |
+| `PointTest` | `engine/src/test/kotlin/gol/model/` | packed coordinates round-trip, including negative and extreme values |
+| `RuleTest` | `engine/src/test/kotlin/gol/model/` | `B3/S23`, `B36/S23`, legacy `23/3` and lowercase rules parse; bad rules and Golly suffixes fail |
+| `GridTest` | `engine/src/test/kotlin/gol/model/` | out-of-range access throws; torus ghost cells mirror the opposite edges; snapshots are independent |
+| `KnownPatternsTest` | `engine/src/test/kotlin/gol/engine/` | abstract: block, beehive, blinker, glider, wrap and dead-edge behaviour, and the HighLife rule, for any engine |
+| `NaiveKnownPatternsTest`, `SequentialKnownPatternsTest`, `ParallelKnownPatternsTest` | `engine/src/test/kotlin/gol/engine/` | the known-pattern suite run on each engine (`NaiveKnownPatternsTest` is declared inside `KnownPatternsTest.kt`) |
+| `OracleTest` | `engine/src/test/kotlin/gol/engine/` | the sequential and parallel engines match `NaiveEngine` over 50 generations. It covers sizes 1×1 to 257×129, three densities, both boundaries, and 1 to 4×cores bands, including more bands than rows |
+| `AllocationTest` | `engine/src/test/kotlin/gol/engine/` | `SequentialEngine` allocates under 1 KB per tick after warm-up |
+| `GenerationsTest` | `engine/src/test/kotlin/gol/stream/` | `generations()` streams emit generation 0 first and reuse the same live grid; snapshots keep a generation |
+| `PatternTest` | `engine/src/test/kotlin/gol/dsl/` | patterns normalise, rotate and flip correctly, and drop duplicate cells |
+| `DslTest` | `engine/src/test/kotlin/gol/dsl/` | board/pattern DSL placement, wrapping and overflow errors, rule precedence; built-in pattern sizes and RLE round-trips |
+| `RleParserTest` | `engine/src/test/kotlin/gol/rle/` | real RLE files parse (Gosper gun, pulsar); errors carry line and column |
+| `RleWriterTest` | `engine/src/test/kotlin/gol/rle/` | written RLE wraps at 70 columns and parses back to the same pattern (property test) |
+| `GlyphsTest`, `FrameEncoderTest` | `cli/src/test/kotlin/gol/cli/render/` | half-block, braille and overview encoding; a viewport larger than the board never throws |
+| `ViewportTest` | `cli/src/test/kotlin/gol/cli/render/` | panning wraps on a torus and clamps on dead edges |
+| `FrameDiffTest` | `cli/src/test/kotlin/gol/cli/render/` | only changed character runs are redrawn |
+| `LoopStateTest`, `KeyBindingsTest` | `cli/src/test/kotlin/gol/cli/` | tick-rate clamping, pause and step, key mapping including Ctrl+C |
+| `RunCommandTest` | `cli/src/test/kotlin/gol/cli/` | flag parsing, rule precedence, preset placement, clean `Error:` messages for bad input |
+
+### Writing tests
+
+- `@Test` functions must return `Unit`. Use a block body `{ … }`: JUnit 5 silently skips a test whose expression body returns a value (`= assertFailsWith { … }`).
+- A new `Engine` gets a `KnownPatternsTest` subclass and a case in `OracleTest`, so it is checked against `NaiveEngine`.
+- Shared board helpers (`gridOf`, `randomGrid`, `glider10x10`) are in `engine/src/test/kotlin/gol/testutil/Boards.kt`. Sample RLE files are in `engine/src/test/resources/rle/`.
+
+### Benchmarks
+
+```
+./gradlew :benchmark:mainBenchmark       # full matrix: 5 sizes × 7 engine settings, about 20 minutes
+./gradlew :benchmark:mainP99Benchmark    # p99 at 2000×2000 only, about 5 minutes
+```
+
+JSON results land under `benchmark/build/reports/benchmarks/`. The method, the results and how to take a 60-second JFR recording are in [docs/notes/benchmarks.md](docs/notes/benchmarks.md).
+
+## Adding a pattern from LifeWiki
+
+[LifeWiki](https://conwaylife.com/wiki/) publishes nearly every known pattern in RLE format. On a pattern's page, open the RLE file from the pattern files box; files are served from `https://conwaylife.com/patterns/<name>.rle`. Save it from your browser. The site rejects many scripted downloads (`curl` gets HTTP 403). Alternatively, copy the RLE text from the page into a `.rle` file.
+
+A LifeWiki RLE file looks like this:
+
+```
+#N Glider
+#O Richard K. Guy
+#C The smallest, most common, and first discovered spaceship.
+x = 3, y = 3, rule = B3/S23
+bob$2bo$3o!
+```
+
+### 1. Run it directly
+
+```
+cli/build/install/gol/bin/gol run --pattern copperhead.rle --width 300 --height 120
+```
+
+The pattern is placed centred. The `rule =` in its header applies unless you pass `--rule`. Make the board comfortably larger than the pattern (the header's `x`/`y`), especially with `--no-wrap`, where a pattern that doesn't fit is an error.
+
+### 2. Use it from code
+
+```kotlin
+val grid = board(width = 500, height = 500) {
+    rle(x = 100, y = 100, text = File("copperhead.rle").readText())
+}
+```
+
+`rle()` places the pattern's live cells with their top-left at (x, y). Leading blank rows or columns in a hand-written file are dropped. To keep it as a value, use `Rle.parse(text).pattern`. That gives a `Pattern` you can `rotate`, `flip` and `include` inside `pattern(x, y) { … }`.
+
+### 3. Make it a built-in preset
+
+1. In `engine/src/main/kotlin/gol/dsl/Patterns.kt`, add a val to `object Patterns`. Escape each `$` as `\$` in the Kotlin string, and keep the header line. Use a tight bounding box: no leading blank rows or columns.
+   ```kotlin
+   val COPPERHEAD: Pattern = Rle.parse("x = <x>, y = <y>\n<RLE body from LifeWiki>!").pattern
+   ```
+   Then add a DSL shortcut next to the others: `fun PatternBuilder.copperhead() = include(Patterns.COPPERHEAD)`.
+2. In `cli/src/main/kotlin/gol/cli/RunCommand.kt`, add `"copperhead" to Patterns.COPPERHEAD` to `PRESETS`. `--preset` accepts the new name automatically.
+3. In `engine/src/test/kotlin/gol/dsl/DslTest.kt`:
+   - add `assertEquals(<live-cell count from LifeWiki>, Patterns.COPPERHEAD.size)` to `builtInSizes`;
+   - add `Patterns.COPPERHEAD` to the list in `builtInsRoundTrip`.
+4. Add the name to the `--preset` row of the flags table in this README.
+5. Run `./gradlew build`. The size test catches a mis-copied RLE body, and the round-trip test catches an RLE the writer can't reproduce.
+
+### What the parser accepts
+
+The parser is in `engine/src/main/kotlin/gol/rle/RleParser.kt`.
+
+- `#N` sets the pattern name. Other `#` lines (`#C`, `#O`, `#R`, …) are ignored.
+- The header is `x = …, y = …` with an optional `rule = …`. The rule is case-insensitive, so `b3/s23` works.
+- Runs may span line breaks. A missing final `!` is tolerated. Any letter other than `b` counts as alive, which flattens multi-state files to two states.
+- These are rejected, each with a `line:column` message:
+  - a live cell outside the header's `x`×`y`;
+  - unknown characters;
+  - a run count larger than the header's `x` or `y`;
+  - a missing header.
+
+## Using the engine as a library
 
 ```kotlin
 val grid = board(width = 2000, height = 2000, boundary = Boundary.TORUS) {
@@ -70,38 +244,22 @@ val grid = board(width = 2000, height = 2000, boundary = Boundary.TORUS) {
 }
 
 val engine = ParallelEngine()
-grid.generations(engine).take(100).collect { view -> /* valid until this lambda returns */ }
+grid.generations(engine).take(100).collect { view -> /* view is valid only until this lambda returns */ }
 ```
 
-`rle(x, y, text)` anchors the normalised pattern at (x, y), not the RLE header's `x`/`y` box, so leading blank rows or columns in a hand-written RLE are dropped.
-
-The DSL lives in `engine/src/main/kotlin/gol/dsl/`. A pattern placed off a DEAD board throws an `IllegalArgumentException` naming the pattern and position.
-
-## Benchmarks
-
-Headless throughput:
-
-```
-cli/build/install/gol/bin/gol bench --size 2000 --ticks 1000 --engine parallel
-```
-
-JMH (average time and the p99 configuration):
-
-```
-./gradlew :benchmark:mainBenchmark :benchmark:mainP99Benchmark
-```
-
-Results and method: `docs/notes/benchmarks.md`.
+`generations()` emits the same live grid every time, so it allocates nothing per generation. To keep a generation, cast the view to `Grid` and call `snapshot()`. Under `Boundary.DEAD`, a pattern placed off the board throws an `IllegalArgumentException` naming the pattern and its position. The DSL is in `engine/src/main/kotlin/gol/dsl/`.
 
 ## Manual acceptance checklist
 
-The interactive checks need a real terminal and have not been run by an agent. In a 200x60 terminal, run `gol run` (2000x2000, random 0.25, the defaults) and confirm:
+The interactive checks need a real terminal, and no agent has run them. In a 200×60 terminal, run `gol run` with the defaults (2000×2000, random 0.25) and confirm:
 
 - [ ] The status line holds at least 60 ticks/s at 30 fps.
-- [ ] `z` / `Z` cycle through all three zoom levels (half-block, braille, overview) and each renders.
-- [ ] Arrow keys pan, Space pauses, `n` steps once while paused.
-- [ ] Ctrl+C restores the terminal (cursor visible, normal screen, echo on).
+- [ ] `Z` / `z` cycle through all three zoom levels (half-block, braille, overview), and each renders.
+- [ ] Arrow keys pan, Space pauses, and `n` steps once while paused.
+- [ ] Ctrl+C restores the terminal: cursor visible, normal screen, echo on.
+
+When all four pass, change ADR 001's status from PROPOSED to ACCEPTED.
 
 ## Documentation
 
-Docs live in `docs/`; start at `docs/README.md`. The design decision record is `docs/adr/001-parallel-engine-and-pattern-dsl.md`.
+Project docs live in `docs/`. Start at [docs/README.md](docs/README.md). The design decision record is [ADR 001](docs/adr/001-parallel-engine-and-pattern-dsl.md), and performance measurements are in [docs/notes/benchmarks.md](docs/notes/benchmarks.md).
