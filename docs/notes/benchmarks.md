@@ -31,21 +31,49 @@ Source: `benchmark/src/main/kotlin/gol/bench/StepBenchmark.kt`, config in `bench
 | 4000x4000 | 1.714 | 1.695 | 0.984 | 0.422 | 0.316 | 0.267 | 0.230 |
 ## 2000x2000 tail latency (SampleTime, `p99` configuration)
 
-All per-tick times in ms. p99 is the JMH sample p0.99 over all samples of both forks.
+Final run, 2026-11-07 (Task 16, re-run of the `p99` configuration only; the matrix above is from Task 9). All per-tick times in ms. p99 is the JMH sample p0.99 over all samples of both forks.
 
 | engine | mean ms | p50 | p99 | max |
 |---|---|---|---|---|
-| seq | 7.801 | 7.774 | 8.176 | 14.139 |
-| par1 | 7.720 | 7.700 | 8.061 | 8.421 |
-| par2 | 3.209 | 3.052 | 3.777 | 65.864 |
-| par4 | 1.528 | 1.522 | 1.640 | 4.719 |
-| par10 | 1.122 | 1.104 | 1.290 | 2.978 |
-| par20 | 0.971 | 0.968 | 1.026 | 4.260 |
-| par40 | 0.841 | 0.818 | 1.112 | 7.283 |
+| seq | 7.770 | 7.750 | 8.177 | 8.536 |
+| par1 | 7.719 | 7.700 | 8.143 | 8.454 |
+| par2 | 3.519 | 3.490 | 4.194 | 5.169 |
+| par4 | 1.525 | 1.507 | 1.870 | 3.965 |
+| par10 | 1.170 | 1.169 | 1.380 | 9.028 |
+| par20 | 0.955 | 0.952 | 1.260 | 2.400 |
+| par40 | 0.872 | 0.828 | 1.535 | 3.355 |
+
+The Task 9 run of the same configuration gave par20 p99 1.026 ms and par40 1.112 ms; run-to-run spread at p99 is a few tenths of a millisecond.
+
+## JFR run (60 s, parallel engine, 2000x2000)
+
+Date 2026-11-07. Command: `JAVA_OPTS="-XX:StartFlightRecording=duration=75s,filename=build/gol.jfr" cli/build/install/gol/bin/gol bench --size 2000 --ticks 70000 --engine parallel` (default bands = 4C = 40). Measured first with `--ticks 1000`: 984 ticks/s, so 70,000 ticks was chosen to last over 60 s. Result: 70,000 ticks in 62.096 s, 1127.3 ticks/s, 0.887 ms/tick. Recording duration 63 s. The `.jfr` file is `build/gol.jfr` (not committed).
+
+GC (`jfr print --events jdk.GarbageCollection`): 4 collections, all `G1New` (young).
+
+| # | start (local) | longest pause |
+|---|---|---|
+| 1 | 21:05:35.965 | 1.45 ms |
+| 2 | 21:05:38.313 | 1.50 ms |
+| 3 | 21:06:00.153 | 1.64 ms |
+| 4 | 21:06:21.066 | 1.84 ms |
+
+Max GC pause 1.84 ms. **The acceptance bound (no pause above 1 ms) is not met**: every one of the 4 young collections paused for 1.45 to 1.84 ms. Not tuned, per the Task 16 ruling. The heap summary shows a young generation that swings between about 12 MB and 312 MB, so collections are infrequent (about one per 20 s once the grid is built) and cheap, but each stop-the-world exceeds 1 ms on this machine with default G1.
+
+Allocation by thread (`jdk.ThreadAllocationStatistics`, last sample, total allocated over the process life):
+
+| thread | allocated |
+|---|---|
+| main | 20.6 MB (includes building the two 2000x2000 buffers and the random fill) |
+| DefaultDispatcher-worker-1 to -10 | 9.1 to 9.3 MB each (about 92 MB in total) |
+| JFR Periodic Tasks | 0.04 MB |
+| total | about 113 MB over 70,000 ticks, about 1.6 KB per tick |
+
+Allocation is spread evenly over the ten workers (the coroutine fan-out: O(bands) small objects per tick, no per-cell allocation), consistent with the spec's redefined "zero per cell, O(bands) per tick".
 
 ## Findings
 
-- Perf target (2000x2000 tick <= 8 ms at p99): met. Best p99 is `par20` at 1.026 ms (`par40` 1.112 ms, `par10` 1.290 ms). `seq` alone sits at 8.18 ms p99, just over the target.
+- Perf target (2000x2000 tick <= 8 ms at p99): met by every engine with 2 or more bands. In the final run the best p99 is `par20` at 1.260 ms (`par10` 1.380 ms, `par40` 1.535 ms); in the Task 9 run it was `par20` at 1.026 ms. `seq` and `par1` sit at 8.18 and 8.14 ms p99, just over the target, which is why the default engine is parallel.
 - Best average at 2000x2000: `par40` (4C) at 0.942 ms (0.841 ms mean in the sample run), so the sub-millisecond stretch goal is met on average, not at p99. Gains flatten past 2C (`par20` 1.118 ms vs `par40` 0.942 ms, within overlapping error bars).
 - Crossover: at 128x128 (16,384 cells) every `par*` with N >= 2 is slower than `seq`; at 512x512 (262,144 cells) every `par*` with N >= 2 is faster (`par2` 0.216 ms vs 0.382 ms). `par1` never beats `seq`; it only tracks it. The matrix has no size between, so the crossover is bracketed in (16,384, 262,144] cells. Rounded up to the first measured size where parallel wins: 512 * 512 = 262,144 cells.
 - Parallel speedup at 2000x2000 with 4C bands is about 8.3x over `seq`, on 10 cores (8P + 2E).
@@ -58,7 +86,8 @@ All per-tick times in ms. p99 is the JMH sample p0.99 over all samples of both f
 ## Command
 
 ```
-./gradlew :benchmark:mainBenchmark :benchmark:mainP99Benchmark --console=plain
+./gradlew :benchmark:mainBenchmark :benchmark:mainP99Benchmark --console=plain   # Task 9 matrix and p99
+./gradlew :benchmark:mainP99Benchmark --console=plain                            # Task 16 final p99 only
 ```
 
 Reports land in `benchmark/build/reports/benchmarks/{main,p99}/` (not committed).
