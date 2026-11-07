@@ -58,7 +58,7 @@ GC (`jfr print --events jdk.GarbageCollection`): 4 collections, all `G1New` (you
 | 3 | 21:06:00.153 | 1.64 ms |
 | 4 | 21:06:21.066 | 1.84 ms |
 
-Max GC pause 1.84 ms. **The acceptance bound (no pause above 1 ms) is not met**: every one of the 4 young collections paused for 1.45 to 1.84 ms. Not tuned, per the Task 16 ruling. The heap summary shows a young generation that swings between about 12 MB and 312 MB, so collections are infrequent (about one per 20 s once the grid is built) and cheap, but each stop-the-world exceeds 1 ms on this machine with default G1.
+Max GC pause 1.84 ms. **With G1 the bound (no pause above 1 ms) is not met**: all 4 young collections paused for 1.45 to 1.84 ms. A second G1 run (identical command, before the ZGC change) gave 4 young GCs at 1.58, 1.63, 1.69 and 2.47 ms, 1101.7 ticks/s, so the miss is repeatable.
 
 Allocation by thread (`jdk.ThreadAllocationStatistics`, last sample, total allocated over the process life):
 
@@ -70,6 +70,22 @@ Allocation by thread (`jdk.ThreadAllocationStatistics`, last sample, total alloc
 | total | about 113 MB over 70,000 ticks, about 1.6 KB per tick |
 
 Allocation is spread evenly over the ten workers (the coroutine fan-out: O(bands) small objects per tick, no per-cell allocation), consistent with the spec's redefined "zero per cell, O(bands) per tick".
+
+### Generational ZGC (R19)
+
+`cli/build.gradle.kts` now sets `applicationDefaultJvmArgs = listOf("-XX:+UseZGC", "-XX:+ZGenerational")`; the start script carries them as `DEFAULT_JVM_OPTS` alongside the `JAVA_OPTS` JFR flag. Same command as the G1 run: 70,000 ticks in 62.054 s, 1128.0 ticks/s, 0.886 ms/tick, recording 63 s.
+
+- GC: 1 collection (`ZGC Major`), longest pause 0.0159 ms. The `jdk.GCPhasePause` events (5) are 0.008 to 0.016 ms. **Criterion met** (bound 1 ms; margin about 60x).
+- Allocation by thread: main 26.7 MB, each of 10 workers 8 to 13.7 MB, total about 163 MB (JFR's per-thread counter is TLAB-granular under ZGC, so this is not directly comparable with the G1 total of about 113 MB; allocation is still O(bands) per tick with none per cell).
+- Throughput: 1128.0 ticks/s against 1127.3 (G1 run 1) and 1101.7 (G1 run 2); no measurable cost.
+
+| collector | ticks/s | GCs | max pause |
+|---|---|---|---|
+| G1 (run 1) | 1127.3 | 4 | 1.84 ms |
+| G1 (run 2) | 1101.7 | 4 | 2.47 ms |
+| generational ZGC | 1128.0 | 1 | 0.016 ms |
+
+The JMH p99 figures above were measured under the JMH fork's default collector, not ZGC.
 
 ## Findings
 

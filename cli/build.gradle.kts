@@ -23,6 +23,8 @@ kotlin {
 application {
     mainClass = "gol.cli.MainKt"
     applicationName = "gol"
+    // Generational ZGC keeps GC pauses well under 1 ms (ADR 001 acceptance criterion).
+    applicationDefaultJvmArgs = listOf("-XX:+UseZGC", "-XX:+ZGenerational")
 }
 
 tasks.test {
