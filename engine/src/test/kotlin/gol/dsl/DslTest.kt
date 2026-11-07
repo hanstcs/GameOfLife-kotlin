@@ -176,4 +176,13 @@ class DslTest {
     fun builtInsRoundTrip() = listOf(
         Patterns.GLIDER, Patterns.LWSS, Patterns.GOSPER_GUN, Patterns.PULSAR, Patterns.R_PENTOMINO, Patterns.ACORN,
     ).forEach { assertEquals(it, Rle.parse(Rle.write(it)).pattern) }
+
+    @Test
+    fun randomRejectsDensityOutsideUnitInterval() {
+        for (bad in listOf(-0.1, 1.5, Double.NaN)) {
+            val e = assertFailsWith<IllegalArgumentException> { board(5, 5) { random(bad, 1) } }
+            assertTrue(e.message!!.contains("density"), e.message)
+        }
+        board(5, 5) { random(0.0, 1); random(1.0, 1) }
+    }
 }

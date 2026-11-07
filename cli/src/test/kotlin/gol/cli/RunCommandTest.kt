@@ -96,4 +96,12 @@ class RunCommandTest {
     @Test fun patternTooBigForDeadBoardIsACleanError() {
         assertCleanError("--no-wrap --preset gosper-gun --width 2 --height 2", "exceeds")
     }
+
+    @Test fun randomDensityMustBeInRange() {
+        for (bad in listOf("1.5", "-0.1")) {
+            val result = RunCommand(runner = { }).test("--random $bad")
+            assertNotEquals(0, result.statusCode, "status for --random $bad")
+        }
+        assertEquals(0, RunCommand(runner = { }).test("--random 0.5").statusCode)
+    }
 }

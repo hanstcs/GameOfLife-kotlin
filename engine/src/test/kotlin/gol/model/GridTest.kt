@@ -53,4 +53,9 @@ class GridTest {
         assertTrue(s[1, 1])
         assertEquals(g.generation, s.generation)
     }
+
+    @Test fun rejectsBoardsWhoseBufferWouldOverflowInt() {
+        val e = kotlin.test.assertFailsWith<IllegalArgumentException> { Grid(50_000, 50_000) }
+        assertTrue(e.message!!.contains("too large"), e.message)
+    }
 }

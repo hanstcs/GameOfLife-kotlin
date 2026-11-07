@@ -16,6 +16,9 @@ class Grid(
 ) : BoardView {
     init {
         require(width > 0 && height > 0) { "Grid size must be positive, got ${width}x$height" }
+        require((width + 2L) * (height + 2L) <= Int.MAX_VALUE) {
+            "Grid ${width}x$height is too large: a cell buffer is limited to ${Int.MAX_VALUE} bytes"
+        }
     }
 
     internal val stride: Int = width + 2

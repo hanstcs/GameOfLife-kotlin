@@ -39,7 +39,7 @@ class RunCommand(private val runner: (Config) -> Unit = ::launchGame) : CliktCom
     private val height by option("--height").int().restrictTo(min = 1).default(2000)
     private val pattern by option("--pattern", help = "RLE file, placed centred").file(mustExist = true, canBeDir = false)
     private val preset by option("--preset", help = "Built-in pattern, placed centred").choice(*PRESETS.keys.toTypedArray())
-    private val random by option("--random", help = "Random fill density (default 0.25 without a pattern)").double()
+    private val random by option("--random", help = "Random fill density (default 0.25 without a pattern)").double().restrictTo(0.0..1.0)
     private val seed by option("--seed").long().default(42L)
     private val rule by option("--rule", help = "Rule such as B3/S23; overrides an RLE header").convert { Rule.parse(it); it }
     private val wrap by option("--wrap", help = "Torus (default) or dead edges").flag("--no-wrap", default = true)

@@ -36,6 +36,7 @@ class BoardBuilder internal constructor(val width: Int, val height: Int, val bou
 
     /** Sets each cell alive with probability [density], in row-major order; never clears a cell. */
     fun random(density: Double, seed: Long) {
+        require(density in 0.0..1.0) { "density must be in 0.0..1.0, got $density" }
         val rnd = Random(seed)
         for (y in 0 until height) for (x in 0 until width) {
             if (rnd.nextDouble() < density) grid[x, y] = true
