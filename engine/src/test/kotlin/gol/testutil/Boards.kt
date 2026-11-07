@@ -16,3 +16,6 @@ fun randomGrid(w: Int, h: Int, density: Double, seed: Long, boundary: Boundary):
     for (y in 0 until h) for (x in 0 until w) if (rnd.nextDouble() < density) g[x, y] = true
     return g
 }
+
+fun glider10x10(): Grid =
+    gridOf(10, 10, Boundary.TORUS, 1 to 0, 2 to 1, 0 to 2, 1 to 2, 2 to 2)
