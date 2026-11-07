@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -45,26 +46,7 @@ suspend fun runGame(grid: Grid, engine: Engine, renderer: TerminalRenderer, term
     try {
         coroutineScope {
             val commands = Channel<Command>(Channel.UNLIMITED)
-            val raw = try {
-                terminal.enterRawMode()
-            } catch (_: RuntimeException) {
-                null
-            }
-            val interactive = raw != null
-            val input = raw?.let {
-                // Poll with a timeout rather than a blocking flow so cancellation can end the read and
-                // the finally below restores the tty mode.
-                launch(Dispatchers.IO) {
-                    it.use {
-                        while (isActive) {
-                            val ev: KeyboardEvent = it.readKeyOrNull(100.milliseconds) ?: continue
-                            keyMap(ev)?.let { c -> commands.trySend(c) }
-                        }
-                    }
-                }
-            }
             val state = LoopState(tps = cfg.tps)
-            val tickLimit = cfg.generations ?: if (interactive) Int.MAX_VALUE else 1000
             var ticks = 0
             var reseedCount = 0L
 
@@ -76,6 +58,29 @@ suspend fun runGame(grid: Grid, engine: Engine, renderer: TerminalRenderer, term
             var statsFrames = 0
             var tickRate = 0.0
             var frameRate = 0.0
+            val raw = try {
+                terminal.enterRawMode()
+            } catch (_: RuntimeException) {
+                null
+            }
+            val interactive = raw != null
+            // Closed exactly once, by the outer finally on any exit path or by the shutdown hook on
+            // SIGTERM, whichever comes first. It must not live inside the input coroutine, which may
+            // never start if the scope is cancelled first.
+            val rawClosed = AtomicBoolean(false)
+            val closeRaw = { if (rawClosed.compareAndSet(false, true)) raw?.close() }
+            val rawHook = Thread({ closeRaw() }, "gol-raw-mode-restore")
+            if (raw != null) Runtime.getRuntime().addShutdownHook(rawHook)
+            val tickLimit = cfg.generations ?: if (interactive) Int.MAX_VALUE else 1000
+            val input = raw?.let {
+                // Poll with a timeout rather than a blocking flow so cancellation can end the read.
+                launch(Dispatchers.IO) {
+                    while (isActive) {
+                        val ev: KeyboardEvent = it.readKeyOrNull(100.milliseconds) ?: continue
+                        keyMap(ev)?.let { c -> commands.trySend(c) }
+                    }
+                }
+            }
             try {
                 while (!state.quit) {
                     while (true) state.apply(commands.tryReceive().getOrNull() ?: break, renderer.viewport, grid)
@@ -113,7 +118,17 @@ suspend fun runGame(grid: Grid, engine: Engine, renderer: TerminalRenderer, term
                     delay((-minOf(nextTick, nextFrame).elapsedNow()).coerceAtLeast(Duration.ZERO))
                 }
             } finally {
-                withContext(NonCancellable) { input?.cancelAndJoin() }
+                withContext(NonCancellable) {
+                    input?.cancelAndJoin()
+                    closeRaw()
+                }
+                if (raw != null) {
+                    try {
+                        Runtime.getRuntime().removeShutdownHook(rawHook)
+                    } catch (_: IllegalStateException) {
+                        // JVM is already shutting down; the hook is running or about to.
+                    }
+                }
             }
         }
     } finally {
