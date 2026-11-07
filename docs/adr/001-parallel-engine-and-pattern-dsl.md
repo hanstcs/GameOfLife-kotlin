@@ -1,6 +1,8 @@
 # ADR 001: High-performance parallel engine and pattern DSL
 
-Status: ACCEPTED
+Status: PROPOSED
+
+Moves to ACCEPTED once the manual acceptance checklist in README.md passes; every other criterion is met.
 
 Date: 2026-11-07. The original ADR 001 text is not in the repo, so this record is written from the spec's "Verdict on ADR 001" and the implemented design. The interactive `gol run` criterion is still pending manual verification (see the acceptance table).
 
@@ -31,7 +33,7 @@ Reference machine: Apple M1 Pro (8P + 2E cores), 32 GB, JDK 21. Details and meth
 | Headless rate in the JFR run (default 40 bands) | 1127 ticks/s over 62 s (0.887 ms/tick) |
 | JFR run, 63 s, 2000x2000 parallel, G1 | 4 young GCs, longest pause 1.84 ms (a second run: 2.47 ms) |
 | JFR run, 63 s, generational ZGC (the `gol` default) | 1 GC, longest pause 0.0159 ms, 1128 ticks/s (no throughput cost) |
-| JFR allocation | about 113 MB over 70,000 ticks (about 1.6 KB per tick), spread evenly over 10 workers; main thread 20.6 MB including setup |
+| JFR allocation (G1) | about 113 MB over 70,000 ticks (about 1.6 KB per tick), spread evenly over 10 workers; main thread 20.6 MB including setup. The ZGC per-thread total is not comparable (see `docs/notes/benchmarks.md`) |
 | Non-interactive smoke run | `gol run --width 200 --height 120 --preset gosper-gun --generations 300 </dev/null` exit code 0, status line `60/60 ticks/s` |
 
 G1 misses the 1 ms GC-pause bound; generational ZGC meets it by a wide margin.
@@ -78,12 +80,12 @@ Implementation rulings that changed behaviour or tests (`.superpowers/` progress
 | Criterion | Status | Evidence |
 |---|---|---|
 | `ParallelEngine` matches `NaiveEngine` across the property-test matrix | met | `OracleTest.parallelMatchesNaive` (bands 1, 2, 3, 7, C, 4C; threshold 0) in `engine/src/test/kotlin/gol/engine/OracleTest.kt` |
-| 2000x2000 tick at most 8 ms at p99 | met | final p99 for every engine with 2+ bands is 1.26 to 4.19 ms (par20 1.260 ms); `seq` alone is 8.177 ms; `docs/notes/benchmarks.md` |
+| 2000x2000 tick at most 8 ms at p99 | met | final p99 for every engine with 2+ bands is 1.26 to 4.19 ms (par20 1.260 ms); met by the default parallel engine (2+ bands); seq and par1 are 8.18 / 8.14 ms; `docs/notes/benchmarks.md` |
 | Sub-millisecond on 8+ cores (stretch) | met on average only | par40 average 0.942 ms (matrix), 0.887 ms/tick in the JFR run; p99 is 1.26 to 1.54 ms |
 | Sequential kernel allocates under 1 KB per tick after warm-up | met | `AllocationTest.sequentialAllocatesUnder1KbPerTick` in `engine/src/test/kotlin/gol/engine/AllocationTest.kt` |
 | No GC pause longer than 1 ms in the 60-second JFR run | met | with `-XX:+UseZGC -XX:+ZGenerational` set in `cli/build.gradle.kts`: longest pause 0.0159 ms (G1 was 1.84 ms); `docs/notes/benchmarks.md` |
 | All six built-in patterns round-trip through the RLE writer and parser | met | `DslTest.builtInsRoundTrip`, `DslTest.builtInSizes` in `engine/src/test/kotlin/gol/dsl/DslTest.kt` |
 | `gol run` holds 60 ticks/s at 2000x2000 with 30 FPS rendering in a 200x60 terminal, and Ctrl+C restores the terminal | pending manual verification | headless engine rate is 1127 ticks/s (about 19x the target) and the non-interactive smoke run exits 0 with a `60/60 ticks/s` status line; the interactive checklist is in `README.md` |
-| ADR 001 moves to ACCEPTED with measured numbers and deviations | met | this document |
+| ADR 001 moves to ACCEPTED with measured numbers and deviations | pending manual verification | measured numbers and deviations are recorded here; the status stays PROPOSED until the interactive row passes |
 
 The only open item is the interactive row, which needs a TTY that the implementing agent did not have; it is not waived.

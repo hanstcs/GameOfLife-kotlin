@@ -73,7 +73,7 @@ Allocation is spread evenly over the ten workers (the coroutine fan-out: O(bands
 
 ### Generational ZGC (R19)
 
-`cli/build.gradle.kts` now sets `applicationDefaultJvmArgs = listOf("-XX:+UseZGC", "-XX:+ZGenerational")`; the start script carries them as `DEFAULT_JVM_OPTS` alongside the `JAVA_OPTS` JFR flag. Same command as the G1 run: 70,000 ticks in 62.054 s, 1128.0 ticks/s, 0.886 ms/tick, recording 63 s.
+`cli/build.gradle.kts` now sets `applicationDefaultJvmArgs = listOf("-XX:+UseZGC", "-XX:+ZGenerational", "-XX:+IgnoreUnrecognizedVMOptions")`; the start script carries them as `DEFAULT_JVM_OPTS` alongside the `JAVA_OPTS` JFR flag. Same command as the G1 run: 70,000 ticks in 62.054 s, 1128.0 ticks/s, 0.886 ms/tick, recording 63 s.
 
 - GC: 1 collection (`ZGC Major`), longest pause 0.0159 ms. The `jdk.GCPhasePause` events (5) are 0.008 to 0.016 ms. **Criterion met** (bound 1 ms; margin about 60x).
 - Allocation by thread: main 26.7 MB, each of 10 workers 8 to 13.7 MB, total about 163 MB (JFR's per-thread counter is TLAB-granular under ZGC, so this is not directly comparable with the G1 total of about 113 MB; allocation is still O(bands) per tick with none per cell).
@@ -90,7 +90,7 @@ The JMH p99 figures above were measured under the JMH fork's default collector, 
 ## Findings
 
 - Perf target (2000x2000 tick <= 8 ms at p99): met by every engine with 2 or more bands. In the final run the best p99 is `par20` at 1.260 ms (`par10` 1.380 ms, `par40` 1.535 ms); in the Task 9 run it was `par20` at 1.026 ms. `seq` and `par1` sit at 8.18 and 8.14 ms p99, just over the target, which is why the default engine is parallel.
-- Best average at 2000x2000: `par40` (4C) at 0.942 ms (0.841 ms mean in the sample run), so the sub-millisecond stretch goal is met on average, not at p99. Gains flatten past 2C (`par20` 1.118 ms vs `par40` 0.942 ms, within overlapping error bars).
+- Best average at 2000x2000: `par40` (4C) at 0.942 ms (0.872 ms in the table above; 0.841 ms was the mean in the Task 9 sample run), so the sub-millisecond stretch goal is met on average, not at p99. Gains flatten past 2C (`par20` 1.118 ms vs `par40` 0.942 ms, within overlapping error bars).
 - Crossover: at 128x128 (16,384 cells) every `par*` with N >= 2 is slower than `seq`; at 512x512 (262,144 cells) every `par*` with N >= 2 is faster (`par2` 0.216 ms vs 0.382 ms). `par1` never beats `seq`; it only tracks it. The matrix has no size between, so the crossover is bracketed in (16,384, 262,144] cells. Rounded up to the first measured size where parallel wins: 512 * 512 = 262,144 cells.
 - Parallel speedup at 2000x2000 with 4C bands is about 8.3x over `seq`, on 10 cores (8P + 2E).
 

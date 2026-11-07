@@ -33,7 +33,9 @@ cli/build/install/gol/bin/gol run [flags]
 | `--fps N` | render frame cap | 30 |
 | `--generations N` | quit after N ticks (non-interactive) | run until quit |
 
-`--pattern` and `--preset` are mutually exclusive.
+`--pattern` and `--preset` are mutually exclusive. `--random` must be in 0.0..1.0. Bad input (an unparsable RLE file, an invalid rule, a pattern that does not fit a `--no-wrap` board) prints `Error: <message>` and exits with status 1.
+
+`gol` targets JDK 21. Its launcher passes `-XX:+UseZGC -XX:+ZGenerational` (with `-XX:+IgnoreUnrecognizedVMOptions`, so JDK 24+ still starts); on JDK 23 and later `-XX:+UseZGC` is generational by default.
 
 ### Keys
 
@@ -70,6 +72,8 @@ val grid = board(width = 2000, height = 2000, boundary = Boundary.TORUS) {
 val engine = ParallelEngine()
 grid.generations(engine).take(100).collect { view -> /* valid until this lambda returns */ }
 ```
+
+`rle(x, y, text)` anchors the normalised pattern at (x, y), not the RLE header's `x`/`y` box, so leading blank rows or columns in a hand-written RLE are dropped.
 
 The DSL lives in `engine/src/main/kotlin/gol/dsl/`. A pattern placed off a DEAD board throws an `IllegalArgumentException` naming the pattern and position.
 

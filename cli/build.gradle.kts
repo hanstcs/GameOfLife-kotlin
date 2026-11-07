@@ -24,7 +24,8 @@ application {
     mainClass = "gol.cli.MainKt"
     applicationName = "gol"
     // Generational ZGC keeps GC pauses well under 1 ms (ADR 001 acceptance criterion).
-    applicationDefaultJvmArgs = listOf("-XX:+UseZGC", "-XX:+ZGenerational")
+    // ZGenerational is deprecated in JDK 23 and obsolete in 24; ignoring it keeps newer JVMs starting.
+    applicationDefaultJvmArgs = listOf("-XX:+UseZGC", "-XX:+ZGenerational", "-XX:+IgnoreUnrecognizedVMOptions")
 }
 
 tasks.test {

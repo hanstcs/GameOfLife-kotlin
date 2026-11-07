@@ -27,7 +27,12 @@ class BoardBuilder internal constructor(val width: Int, val height: Int, val bou
         place(PatternBuilder().apply(block).cells, x, y, null)
     }
 
-    /** Places an RLE pattern; its header rule applies unless [rule] was called. */
+    /**
+     * Places an RLE pattern; its header rule applies unless [rule] was called.
+     *
+     * The normalised pattern is anchored at ([x], [y]), not the RLE header's `x`/`y` box, so leading
+     * blank rows or columns in a hand-written RLE are dropped.
+     */
     fun rle(x: Int, y: Int, text: String) {
         val parsed = Rle.parse(text)
         place(parsed.pattern.points(), x, y, parsed.name)
