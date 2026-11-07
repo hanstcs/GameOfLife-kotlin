@@ -1,4 +1,9 @@
+.gradle/
+build/
 .idea/
+*.iml
+*.jfr
+.kotlin/
 .DS_STORE
 
 .superpowers/
