@@ -21,8 +21,10 @@ The engine keeps the board as a padded double-buffered byte array. Every fast en
 ```
 ./gradlew build                      # compile everything and run all tests
 ./gradlew :cli:installDist           # install the gol launcher
-cli/build/install/gol/bin/gol run --preset gosper-gun --width 200 --height 60
+cli/build/install/gol/bin/gol run --preset gosper-gun --width 200 --height 120
 ```
+
+In the default half-block zoom, each character shows 1×2 cells, so a 200×60 terminal shows a 200×120 board.
 
 Press `q` to quit.
 
@@ -108,8 +110,9 @@ The launcher runs on generational ZGC (`-XX:+UseZGC -XX:+ZGenerational`, set in 
 | Symptom | Cause and fix |
 |---|---|
 | `Error: …` and exit status 1 | Bad input. Typical causes are an RLE parse error (reported as `line:column: …`), an invalid `--rule`, `--random` outside 0–1, or a pattern bigger than a `--no-wrap` board. The message says which. |
-| `Error: … unsupported rule suffix ':T…'` | The RLE comes from Golly with a bounded-grid suffix (`B3/S23:T100,100`). Delete the `:T…` part from the `rule =` line, and use `--width`/`--height` (and `--no-wrap`) for the board instead. |
-| `Error: … invalid rule …` | Only outer-totalistic `B…/S…` rules with digits 0–8 are supported, plus the legacy `23/3` form. Non-totalistic (Hensel) rules such as `B2-a/S12` and Generations rules aren't. |
+| `Error: … unsupported rule suffix ':T…'` | The RLE comes from Golly with a bounded-grid suffix (`B3/S23:T100,100`). Delete the `:T…` part from the file's `rule =` line, and use `--width`/`--height` (and `--no-wrap`) for the board instead. Passing `--rule` doesn't help, because the header is still parsed. |
+| `Error: … invalid rule …` | Only outer-totalistic `B…/S…` rules with digits 0–8 are supported, plus the legacy `23/3` form. Multi-state rules such as `LifeHistory`, Generations rules and non-totalistic (Hensel) rules such as `B2-a/S12` aren't. For a two-state Life pattern, changing the file's `rule =` line to `B3/S23` is enough. |
+| `Error: … unexpected character '.'` | It's a multi-state RLE, which uses `.` for dead cells. Use the two-state RLE instead. |
 | The terminal stays in raw mode or has no cursor after a crash or `kill -9` | Type `reset` (or `stty sane`) and press Enter. A normal quit (`q` or Ctrl+C) restores the terminal. |
 | `UnsupportedClassVersionError` or a toolchain error | You're not on JDK 21. Point `JAVA_HOME` at a JDK 21 install. |
 | Fewer than 60 ticks/s on a large board | Check that you're on `--engine parallel` (the default). Compare with `gol bench --size <n>`. |
@@ -185,7 +188,7 @@ bob$2bo$3o!
 cli/build/install/gol/bin/gol run --pattern copperhead.rle --width 300 --height 120
 ```
 
-The pattern is placed centred. The `rule =` in its header applies unless you pass `--rule`. Make the board comfortably larger than the pattern (the header's `x`/`y`), especially with `--no-wrap`, where a pattern that doesn't fit is an error.
+The pattern is placed centred. The `rule =` in its header applies unless you pass `--rule`. The header must still be a rule the parser can read, though: for a `:T…` suffix or a `LifeHistory` rule, edit the `rule =` line itself (see [Troubleshooting](#troubleshooting)). Make the board comfortably larger than the pattern (the header's `x`/`y`), especially with `--no-wrap`, where a pattern that doesn't fit is an error.
 
 ### 2. Use it from code
 
@@ -199,7 +202,9 @@ val grid = board(width = 500, height = 500) {
 
 ### 3. Make it a built-in preset
 
-1. In `engine/src/main/kotlin/gol/dsl/Patterns.kt`, add a val to `object Patterns`. Escape each `$` as `\$` in the Kotlin string, and keep the header line. Use a tight bounding box: no leading blank rows or columns.
+1. In `engine/src/main/kotlin/gol/dsl/Patterns.kt`, add a val to `object Patterns`. Keep the header line, and use a tight bounding box: no leading blank rows or columns. To fit the RLE body in the Kotlin string:
+   - join its lines into one line, because a `"…"` string can't span lines and the parser doesn't need the breaks;
+   - escape each `$` as `\$`.
    ```kotlin
    val COPPERHEAD: Pattern = Rle.parse("x = <x>, y = <y>\n<RLE body from LifeWiki>!").pattern
    ```
@@ -217,10 +222,12 @@ The parser is in `engine/src/main/kotlin/gol/rle/RleParser.kt`.
 
 - `#N` sets the pattern name. Other `#` lines (`#C`, `#O`, `#R`, …) are ignored.
 - The header is `x = …, y = …` with an optional `rule = …`. The rule is case-insensitive, so `b3/s23` works.
-- Runs may span line breaks. A missing final `!` is tolerated. Any letter other than `b` counts as alive, which flattens multi-state files to two states.
+- Runs may span line breaks. A missing final `!` is tolerated. Any letter other than `b` counts as alive.
+- Multi-state files (`.` for dead cells, rules such as `LifeHistory` or `Generations`) are rejected. Use a plain two-state B3/S23 RLE of the pattern instead.
 - These are rejected, each with a `line:column` message:
+  - a header rule the parser can't read. `--rule` doesn't get around this, because the file's header is still parsed;
+  - a `.` or any other unknown character in the body;
   - a live cell outside the header's `x`×`y`;
-  - unknown characters;
   - a run count larger than the header's `x` or `y`;
   - a missing header.
 
