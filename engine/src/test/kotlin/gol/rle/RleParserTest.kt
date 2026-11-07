@@ -97,8 +97,14 @@ class RleParserTest {
     fun rowsBeyondYAreAnError() {
         val e = assertFailsWith<RleParseException> { Rle.parse("x = 1, y = 2\no\$o\$o!") }
         assertEquals(2, e.line)
-        assertEquals(4, e.column)
-        assertFailsWith<RleParseException> { Rle.parse("x = 1, y = 2\no3\$o!") }
+        assertEquals(5, e.column)
+        assertFailsWith<RleParseException> { Rle.parse("x = 1, y = 2\no2\$o!") }
+    }
+
+    @Test
+    fun cursorOnlyOverflowIsTolerated() {
+        assertEquals(1, Rle.parse("x = 1, y = 1\no\$!").pattern.size)
+        assertEquals(1, Rle.parse("x = 1, y = 3\no3b!").pattern.size)
     }
 
     @Test

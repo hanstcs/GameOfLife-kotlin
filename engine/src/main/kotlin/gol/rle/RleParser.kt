@@ -85,11 +85,13 @@ internal class RleParser(private val text: String) {
                         if (c == '$') {
                             y += n
                             x = 0
-                            if (y >= height) throw RleParseException(tLine, tCol, "row $y is beyond y = $height")
                         } else {
-                            if (x + n > width) throw RleParseException(tLine, tCol, "run extends beyond x = $width")
-                            if (y >= height) throw RleParseException(tLine, tCol, "row $y is beyond y = $height")
-                            if (c != 'b') for (k in 0 until n) cells.add(Point(x + k, y))
+                            // Only live cells are content; dead runs and `$` just move the cursor.
+                            if (c != 'b') {
+                                if (x + n > width) throw RleParseException(tLine, tCol, "run extends beyond x = $width")
+                                if (y >= height) throw RleParseException(tLine, tCol, "row $y is beyond y = $height")
+                                for (k in 0 until n) cells.add(Point(x + k, y))
+                            }
                             x += n
                         }
                     }
