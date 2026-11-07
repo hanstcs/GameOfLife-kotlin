@@ -8,7 +8,11 @@ class SequentialEngine : Engine {
         stepBlocking(grid)
     }
 
-    internal fun stepBlocking(grid: Grid) {
+    /**
+     * Synchronous single-generation step, used by `generationsBlocking` and benchmarks. Skips
+     * coroutine dispatch, so it is the cheapest way to advance a [Grid] on the calling thread.
+     */
+    fun stepBlocking(grid: Grid) {
         grid.syncGhosts()
         stepRows(grid.front, grid.back, grid.stride, grid.width, 0, grid.height, grid.rule.table)
         grid.swap()
