@@ -13,4 +13,8 @@ class RleParseException(val line: Int, val column: Int, message: String) :
 object Rle {
     /** Parses RLE [text]. Strict about bad tokens, lenient about a missing `!`. */
     fun parse(text: String): RlePattern = RleParser(text).parse()
+
+    /** Writes [pattern] as RLE text that [parse] reads back to an equal pattern. */
+    fun write(pattern: Pattern, rule: Rule = Rule.CONWAY, name: String? = null): String =
+        RleWriter.write(pattern, rule, name)
 }
